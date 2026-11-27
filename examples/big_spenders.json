@@ -1,0 +1,13 @@
+{
+  "id": "big_spenders",
+  "name": "Big spenders",
+  "description": "More than 200 in order totals over the last 90 days",
+  "condition": {
+    "event": "placed_order",
+    "measure": "sum",
+    "field": "total",
+    "op": "gt",
+    "value": 200,
+    "within_days": 90
+  }
+}

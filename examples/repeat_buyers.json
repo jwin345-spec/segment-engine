@@ -1,0 +1,11 @@
+{
+  "id": "repeat_buyers",
+  "name": "Repeat buyers",
+  "description": "US or Canadian customers with at least two orders in the last 30 days",
+  "condition": {
+    "all": [
+      {"attribute": "country", "op": "in", "value": ["US", "CA"]},
+      {"event": "placed_order", "measure": "count", "op": "gte", "value": 2, "within_days": 30}
+    ]
+  }
+}

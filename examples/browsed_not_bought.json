@@ -1,0 +1,12 @@
+{
+  "id": "browsed_not_bought",
+  "name": "Browsed, didn't buy",
+  "description": "Viewed a product in the last 7 days without placing an order; excludes unsubscribed",
+  "condition": {
+    "all": [
+      {"event": "viewed_product", "within_days": 7},
+      {"not": {"event": "placed_order", "within_days": 7}},
+      {"not": {"attribute": "email_opt_out", "op": "eq", "value": true}}
+    ]
+  }
+}
