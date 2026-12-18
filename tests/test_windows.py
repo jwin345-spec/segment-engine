@@ -110,3 +110,40 @@ async def test_sweep_prunes_buckets_older_than_any_window(h: Harness) -> None:
     async with h.services.sessions() as s:
         days = list((await s.execute(select(AggregateBucket.day))).scalars())
     assert days == [(START - timedelta(days=10)).date()]
+
+
+async def test_sweeper_moves_customers_on_relative_date_boundaries(h: Harness) -> None:
+    await h.segment("new", {"attribute": "signed_up_at", "op": "in_last_days", "value": 7})
+    await h.segment("settled", {"attribute": "signed_up_at", "op": "at_least_days_ago", "value": 7})
+    await h.event("e1", type="identify", traits={"signed_up_at": START.date().isoformat()})
+    assert await h.members("new") == {"c1"}
+    assert await h.members("settled") == set()
+
+    h.clock.set(midnight(7) - timedelta(seconds=1))
+    assert await h.engine.sweep() == 0
+
+    h.clock.set(midnight(7))
+    assert await h.engine.sweep() == 1
+    assert await h.members("new") == set()
+    assert await h.members("settled") == {"c1"}
+    # Neither answer can change again without an event.
+    assert await h.membership("new", "c1") is None
+    row = await h.membership("settled", "c1")
+    assert row is not None and row.next_evaluation_at is None
+    assert sorted((m.kind, m.segment_id) for m in await h.outbox()) == [
+        ("segment.entered", "new"),
+        ("segment.entered", "settled"),
+        ("segment.exited", "new"),
+    ]
+
+
+async def test_changing_a_date_attribute_reschedules(h: Harness) -> None:
+    await h.segment("settled", {"attribute": "d", "op": "at_least_days_ago", "value": 7})
+    await h.event("e1", type="identify", traits={"d": START.date().isoformat()})
+    h.clock.advance(days=1)
+    await h.event("e2", type="identify", traits={"d": h.clock.now().date().isoformat()})
+    row = await h.membership("settled", "c1")
+    assert row is not None and row.next_evaluation_at == midnight(8)
+
+    await h.event("e3", type="identify", traits={"d": None})
+    assert await h.membership("settled", "c1") is None

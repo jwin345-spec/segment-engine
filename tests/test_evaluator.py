@@ -185,3 +185,78 @@ def test_no_scheduled_evaluation_without_windowed_data() -> None:
     assert result.next_evaluation_at is None
     attr_only = compiled({"attribute": "x", "op": "exists"})
     assert attr_only.evaluate({"x": 1}, AggregateView(), NOW).next_evaluation_at is None
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "expected"),
+    [
+        # NOW is 2026-03-10; ages are counted in whole UTC days.
+        ("in_last_days", "2026-03-10", True),
+        ("in_last_days", "2026-03-04T23:59:59Z", True),  # age 6, the last day inside
+        ("in_last_days", "2026-03-03", False),  # age 7
+        ("in_last_days", "2026-03-11", False),  # in the future
+        ("at_least_days_ago", "2026-03-03", True),
+        ("at_least_days_ago", "2026-03-04", False),
+        ("at_least_days_ago", "2026-03-11", False),
+        # An offset is converted to UTC first: this is 2026-03-04 in UTC.
+        ("in_last_days", "2026-03-03T22:00:00-05:00", True),
+        ("at_least_days_ago", "2026-03-03T22:00:00-05:00", False),
+    ],
+)
+def test_relative_date_operators(op: str, value: str, expected: bool) -> None:
+    condition = {"attribute": "signed_up_at", "op": op, "value": 7}
+    assert matches(condition, {"signed_up_at": value}) is expected
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {},
+        {"d": None},
+        {"d": "yesterday"},
+        {"d": "2026-02-30"},
+        {"d": 1773144000},
+        {"d": ["2026-03-10"]},
+        {"d": "0001-01-01T00:00:00+05:00"},  # converting to UTC would leave year 1
+    ],
+)
+@pytest.mark.parametrize("op", ["in_last_days", "at_least_days_ago"])
+def test_relative_date_is_false_and_unscheduled_without_a_date(
+    op: str, attributes: dict[str, Any]
+) -> None:
+    segment = compiled({"attribute": "d", "op": op, "value": 7})
+    result = segment.evaluate(attributes, AggregateView(), NOW)
+    assert (result.member, result.next_evaluation_at) == (False, None)
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "next_at"),
+    [
+        ("in_last_days", "2026-03-08", datetime(2026, 3, 15)),  # exits
+        ("in_last_days", "2026-03-20", datetime(2026, 3, 20)),  # enters
+        ("in_last_days", "2026-03-03", None),  # already left for good
+        ("at_least_days_ago", "2026-03-08", datetime(2026, 3, 15)),  # enters
+        ("at_least_days_ago", "2026-03-20", datetime(2026, 3, 27)),
+        ("at_least_days_ago", "2026-03-03", None),  # stays true for good
+        ("at_least_days_ago", "9999-12-31", None),  # would be past the last date
+    ],
+)
+def test_relative_date_next_evaluation(op: str, value: str, next_at: datetime | None) -> None:
+    segment = compiled({"attribute": "d", "op": op, "value": 7})
+    assert segment.evaluate({"d": value}, AggregateView(), NOW).next_evaluation_at == next_at
+
+
+def test_earliest_of_window_and_date_boundaries_wins() -> None:
+    segment = compiled(
+        {
+            "all": [
+                {"event": "placed_order", "within_days": 30},
+                {"attribute": "account.created_at", "op": "in_last_days", "value": 14},
+            ]
+        }
+    )
+    result = segment.evaluate(
+        {"account": {"created_at": "2026-03-01"}}, view(placed_order={0: (1, 0.0)}), NOW
+    )
+    assert result.member
+    assert result.next_evaluation_at == datetime(2026, 3, 15)

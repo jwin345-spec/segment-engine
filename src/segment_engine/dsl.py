@@ -38,6 +38,8 @@ from pydantic import (
 MAX_DEPTH = 10
 MAX_NODES = 100
 MAX_WINDOW_DAYS = 365
+#: Upper bound for relative-date attribute operators (about 100 years).
+MAX_DATE_OFFSET_DAYS = 36_500
 
 Scalar = str | int | float | bool
 
@@ -55,7 +57,19 @@ SegmentId = Annotated[
     str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$", min_length=1, max_length=64)
 ]
 
-AttributeOp = Literal["eq", "neq", "in", "gt", "gte", "lt", "lte", "exists", "contains"]
+AttributeOp = Literal[
+    "eq",
+    "neq",
+    "in",
+    "gt",
+    "gte",
+    "lt",
+    "lte",
+    "exists",
+    "contains",
+    "in_last_days",
+    "at_least_days_ago",
+]
 CompareOp = Literal["eq", "gt", "gte", "lt", "lte"]
 
 
@@ -64,7 +78,11 @@ class _Node(BaseModel):
 
 
 class AttributeCondition(_Node):
-    """Compare a profile attribute. ``attribute`` may be a dotted path into nested objects."""
+    """Compare a profile attribute. ``attribute`` may be a dotted path into nested objects.
+
+    ``in_last_days`` and ``at_least_days_ago`` read the attribute as an ISO 8601 date and
+    compare its age in whole UTC days with ``value``.
+    """
 
     attribute: AttributePath
     op: AttributeOp
@@ -82,6 +100,11 @@ class AttributeCondition(_Node):
         elif self.op in ("gt", "gte", "lt", "lte"):
             if not _is_number(v):
                 raise ValueError(f"'{self.op}' needs a numeric value")
+        elif self.op in ("in_last_days", "at_least_days_ago"):
+            if type(v) is not int or not 1 <= v <= MAX_DATE_OFFSET_DAYS:
+                raise ValueError(
+                    f"'{self.op}' needs a whole number of days from 1 to {MAX_DATE_OFFSET_DAYS}"
+                )
         elif v is None or isinstance(v, list):
             raise ValueError(f"'{self.op}' needs a single (non-list) value")
         return self

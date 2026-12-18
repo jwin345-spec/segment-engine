@@ -1,0 +1,11 @@
+{
+  "id": "lapsed_signups",
+  "name": "Signed up but never ordered",
+  "description": "Signed up 14 or more days ago and no order in the last 365 days.",
+  "condition": {
+    "all": [
+      {"attribute": "signed_up_at", "op": "at_least_days_ago", "value": 14},
+      {"not": {"event": "placed_order", "within_days": 365}}
+    ]
+  }
+}

@@ -82,7 +82,8 @@ A customer's very first event evaluates every segment, since a segment such as
 ### Time-based exits (and entries)
 
 Every evaluation also returns `next_evaluation_at`: the next midnight at which a bucket the
-segment reads drops out of its window. Without new events, nothing can change before then.
+segment reads drops out of its window, or a date attribute crosses a relative-date boundary.
+Without new events, nothing can change before then.
 The sweeper re-evaluates memberships that are due. This covers both directions:
 
 - `placed_order count >= 2 in 30 days`: the customer **exits** when the older order ages out.
@@ -136,8 +137,15 @@ silently ignored filter. Trees are limited to depth 10 and 100 nodes.
 | `gt` `gte` `lt` `lte`      | number             | numeric comparison; false for missing or non-numbers  |
 | `exists`                   | none               | present and not `null`                                |
 | `contains`                 | scalar             | substring of a string, or element of a list           |
+| `in_last_days`             | days, 1..36500     | the date is today or one of the N-1 days before it    |
+| `at_least_days_ago`        | days, 1..36500     | the date is N or more days before today               |
 
 Comparisons keep JSON types apart: `true` does not equal `1`, and `"30"` does not equal `30`.
+
+The two relative-date operators read the attribute as an ISO 8601 string (`"2026-03-10"` or
+`"2026-03-10T22:00:00-05:00"`), convert it to a UTC day and compare whole days. A datetime
+without an offset is taken as UTC. A missing or unparseable value is false for both, and so
+is a future date. The sweeper moves customers in and out at midnight UTC with no new event.
 
 ### Event conditions
 
@@ -180,6 +188,18 @@ Viewed a product but did not order within 7 days
     {"event": "viewed_product", "within_days": 7},
     {"not": {"event": "placed_order", "within_days": 7}},
     {"not": {"attribute": "email_opt_out", "op": "eq", "value": true}}
+  ]
+}
+```
+
+Signed up 14 or more days ago and never ordered in the last year
+([examples/lapsed_signups.json](./examples/lapsed_signups.json)):
+
+```json
+{
+  "all": [
+    {"attribute": "signed_up_at", "op": "at_least_days_ago", "value": 14},
+    {"not": {"event": "placed_order", "within_days": 365}}
   ]
 }
 ```
@@ -326,9 +346,10 @@ For PostgreSQL: `pip install -e ".[postgres]"` and set
   (one row per customer, event type, field and day) and makes expiry times exact and
   predictable: midnight UTC.
 - **Conservative re-check times.** `next_evaluation_at` is the next moment any bucket the
-  segment reads leaves its window. The result may not change then, but it cannot change at
-  any other time without an event. That keeps the scheduler correct for `not`, `lt` and
-  negative sums (refunds) without per-operator reasoning.
+  segment reads leaves its window or any relative-date condition flips. The result may not
+  change then, but it cannot change at any other time without an event. That keeps the
+  scheduler correct for `not`, `lt` and negative sums (refunds) without per-operator
+  reasoning.
 - **Immutable definitions.** Segments cannot be edited, only created. Changing semantics
   under existing members would need a migration story (re-evaluate everyone, decide what to
   notify). Creating a new segment and backfilling it makes that explicit.
@@ -339,7 +360,7 @@ For PostgreSQL: `pip install -e ".[postgres]"` and set
 - Windows are whole UTC days, not rolling hours. Per-tenant time zones are not supported.
 - Sums are aggregated for top-level numeric event properties only, stored as floating point.
   Money amounts should be sent in minor units (cents) if exact totals matter.
-- No relative-date attribute operators (e.g. "signed up more than 30 days ago").
+- Relative-date operators count whole UTC days too, so there is no hour-level "24 hours ago".
 - The `events` table keeps every event id forever for deduplication; there is no retention
   job for it yet.
 - The schema is created at startup (`SEGMENT_ENGINE_CREATE_SCHEMA=true`). A real deployment
